@@ -100,9 +100,12 @@
   .imeta { color:var(--muted); }
   .iact { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; }
   a.btn { text-decoration:none; display:inline-flex; align-items:center; }
+  .iopts input[type=number] { width:62px; padding:4px 6px; border:1px solid var(--line); border-radius:5px; font:inherit; background:#fff; color:var(--ink); }
+  @media (max-width:520px) { .iopts input[type=number] { font-size:16px; width:70px; } } /* 16px: no auto zoom on iPhone */
+  .iopts label.off { opacity:.45; }
   .itotal { margin-top:12px; padding-top:12px; border-top:1px solid #e6e9ee; }
   .foot { text-align:center; color:var(--muted); font-size:12px; margin:24px 0 0; }
-  @media (min-width:960px) { #src { height:380px; } #code { height:520px; } } /* after the base rules so desktop gets the taller boxes */
+  @media (min-width:960px) { #src { height:380px; } #code { height:450px; } } /* after the base rules so desktop gets the taller boxes */
   @media (max-width:520px) {
     h1 { font-size:21px; }
     .logo { width:46px; height:46px; }
@@ -132,7 +135,7 @@
       <li><b>1</b>Paste or upload</li>
       <li><b>2</b>Copy the code</li>
       <li><b>3</b>Paste in WordPress</li>
-      <li><a href="#images" style="color:inherit;text-decoration:none"><b>+</b>Images to WebP</a></li>
+      <li><a href="#images" style="color:inherit;text-decoration:none"><b>+</b>Convert images</a></li>
     </ul>
   </div>
 </header>
@@ -204,12 +207,18 @@
   </div>
   <section class="card" id="images" style="margin-top:20px">
     <div class="row">
-      <h2><span class="num" style="background:var(--amber);color:var(--ink)">+</span>Convert images to WebP</h2>
+      <h2><span class="num" style="background:var(--amber);color:var(--ink)">+</span>Convert images</h2>
       <button class="btn ghost small hide" id="i-clear">Clear all</button>
     </div>
-    <p class="note">Convert the JPG and PNG images from the SEO team to WebP. The conversion happens in your browser, nothing is uploaded.</p>
+    <p class="note">Convert images from the SEO team to WebP, JPG, PNG, AVIF, GIF, BMP, TIFF or ICO. The conversion happens in your browser, nothing is uploaded.</p>
     <div class="iopts">
-      <label>Quality <input type="range" id="i-q" min="30" max="100" value="80" aria-label="WebP quality"> <output id="i-qv">80</output></label>
+      <label>Convert to
+        <select id="i-fmt" aria-label="Convert images to">
+          <option value="webp" selected>WebP</option><option value="jpg">JPG</option><option value="png">PNG</option><option value="avif">AVIF</option>
+          <option value="gif">GIF</option><option value="bmp">BMP</option><option value="tiff">TIFF</option><option value="ico">ICO (favicon)</option>
+        </select>
+      </label>
+      <label id="i-ql">Quality <input type="range" id="i-q" min="30" max="100" value="80" aria-label="Image quality"> <input type="number" id="i-qv" min="30" max="100" step="1" value="80" inputmode="numeric" aria-label="Image quality value, 30 to 100" title="Type a value from 30 to 100"></label>
       <label>Max width
         <select id="i-max" aria-label="Maximum width">
           <option value="0">Keep original size</option><option value="2560">2560 px</option><option value="1920">1920 px</option>
@@ -218,8 +227,9 @@
       </label>
       <label><input type="checkbox" id="i-clean"> Clean file names (lowercase, hyphens)</label>
     </div>
-    <div class="drop" id="drop" tabindex="0" role="button" aria-label="Choose JPG or PNG images">Drop JPG or PNG images here, or tap to choose<small>You can select many images at once</small></div>
-    <input type="file" id="i-file" accept=".jpg,.jpeg,.png,image/jpeg,image/png" multiple class="hide">
+    <div id="i-hint" class="note hide" style="margin:-4px 0 12px" aria-live="polite"></div>
+    <div class="drop" id="drop" tabindex="0" role="button" aria-label="Choose images">Drop images here, or tap to choose<small>JPG, PNG, WebP, AVIF, GIF, SVG, HEIC, TIFF, BMP or ICO. You can select many images at once</small></div>
+    <input type="file" id="i-file" accept=".jpg,.jpeg,.jfif,.png,.webp,.avif,.gif,.svg,.heic,.heif,.tif,.tiff,.bmp,.ico" multiple class="hide">
     <div id="i-msg" class="note" aria-live="polite"></div>
     <div id="i-list"></div>
     <div class="row itotal hide" id="i-all"><span id="i-total" class="note" style="margin:0"></span><button class="btn" id="i-zip">Download all (ZIP)</button></div>
@@ -1275,9 +1285,21 @@ $('meta').addEventListener('click', e => {
 });
 
 /* =========================================================
-   Image converter: JPG / PNG -> WebP (runs in the browser)
+   Image converter: any common image format -> WebP, JPG, PNG, AVIF, GIF, BMP, TIFF, ICO (runs in the browser)
    ========================================================= */
 let imgItems = [], imgSeq = 0, imgRun = 0;
+const IMG_IN = /\.(jpe?g|jfif|png|webp|avif|gif|svg|hei[cf]|tiff?|bmp|ico)$/i;
+// q: the quality slider applies, flat: no transparency (white background instead)
+const IMG_FORMATS = {
+  webp: { label: 'WebP', mime: 'image/webp', q: true },
+  jpg:  { label: 'JPG', mime: 'image/jpeg', q: true, flat: true, hint: 'JPG has no transparency. Transparent areas become white.' },
+  png:  { label: 'PNG', mime: 'image/png', hint: 'PNG keeps full quality and transparency, so photos become much larger than JPG or WebP.' },
+  avif: { label: 'AVIF', mime: 'image/avif', q: true, hint: 'AVIF takes longer to create than the other formats, large photos can need several seconds each.' },
+  gif:  { label: 'GIF', mime: 'image/gif', hint: 'GIF has a maximum of 256 colors. Best for simple graphics, not for photos.' },
+  bmp:  { label: 'BMP', mime: 'image/bmp', flat: true, hint: 'BMP is not compressed, so files are very large. Not suitable for websites.' },
+  tiff: { label: 'TIFF', mime: 'image/tiff', hint: 'TIFF is not compressed, so files are very large. For print, not suitable for websites.' },
+  ico:  { label: 'ICO', mime: 'image/x-icon', hint: 'Creates one favicon file with the sizes 16, 32, 48 and 256 px. A square image works best.' },
+};
 const fmtSize = n => n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(2) + ' MB';
 
 function outNames() { // unique .webp names for the current list
@@ -1286,36 +1308,310 @@ function outNames() { // unique .webp names for the current list
     let base = it.file.name.replace(/\.[^.]+$/, '');
     if ($('i-clean').checked) base = base.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'image';
     let name = base, n = 1;
-    while (used[name.toLowerCase()]) name = base + '-' + (n++);
-    used[name.toLowerCase()] = true;
-    return name + '.webp';
+    const ext = '.' + (it.status === 'done' ? it.ext : $('i-fmt').value); // a finished image keeps the name of the format it really has
+    while (used[(name + ext).toLowerCase()]) name = base + '-' + (n++);
+    used[(name + ext).toLowerCase()] = true;
+    return name + ext;
   });
 }
 
+/* Extra image libraries, downloaded only when needed: HEIC and TIFF reading, AVIF writing.
+   1. the imglibs folder next to this file, 2. backups on a public CDN (same as the PDF reader) */
+const IMG_LIBS = {
+  'pako.min.js': 'pako@1.0.11/dist/',
+  'UTIF.js': 'utif@3.1.0/',
+  'libheif-bundle.mjs': 'libheif-js@1.23.7/libheif-wasm/',
+  'avif_enc.js': '@jsquash/avif@2.1.1/codec/enc/',
+};
+const libUrls = file => [
+  ...(location.protocol === 'file:' ? [] : [new URL('imglibs/' + file, location.href).href]),
+  'https://cdn.jsdelivr.net/npm/' + IMG_LIBS[file] + file,
+  'https://unpkg.com/' + IMG_LIBS[file] + file,
+];
+const LIB_ERR = 'Could not load the converter for this format. Check that the imglibs folder was uploaded with index.html, or check your internet connection.';
+async function firstUrl(file, load) {
+  for (const u of libUrls(file)) { try { return await load(u); } catch (e) {} }
+  throw new Error(LIB_ERR);
+}
+const loadScript = file => firstUrl(file, u => new Promise((ok, no) => {
+  const el = document.createElement('script');
+  el.src = u; el.onload = ok; el.onerror = () => { el.remove(); no(new Error(u)); };
+  document.head.appendChild(el);
+}));
+
+function pixelsToCanvas(data, w, h) {
+  const cv = document.createElement('canvas');
+  cv.width = w; cv.height = h;
+  cv.getContext('2d').putImageData(new ImageData(data, w, h), 0, 0);
+  return cv;
+}
+
+let heifLib = null;
+async function decodeHeic(buf) {
+  if (!heifLib) heifLib = await firstUrl('libheif-bundle.mjs', async u => (await import(u)).default());
+  const imgs = new heifLib.HeifDecoder().decode(buf);
+  if (!imgs || !imgs.length) throw new Error('This HEIC image could not be read.');
+  const im = imgs.find(i => i.is_primary && i.is_primary()) || imgs[0];
+  const w = im.get_width(), h = im.get_height();
+  const px = await new Promise((ok, no) => im.display({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }, d => (d ? ok(d) : no(new Error('This HEIC image could not be read.')))));
+  imgs.forEach(i => i.free && i.free());
+  return pixelsToCanvas(px.data, w, h);
+}
+
+async function decodeTiff(buf) {
+  if (!window.pako) await loadScript('pako.min.js');
+  if (!window.UTIF) await loadScript('UTIF.js');
+  const page = UTIF.decode(buf)[0]; // first page
+  UTIF.decodeImage(buf, page);
+  if (!page.width || !page.height) throw new Error('This TIFF image could not be read.');
+  return pixelsToCanvas(new Uint8ClampedArray(UTIF.toRGBA8(page)), page.width, page.height);
+}
+
+async function sizedSvg(file) { // an SVG without width and height gets its size from the viewBox
+  const doc = new DOMParser().parseFromString(await file.text(), 'image/svg+xml');
+  const svg = doc.documentElement;
+  if (svg.localName !== 'svg') throw new Error('This SVG image could not be read.');
+  const abs = v => /^\s*[\d.]+\s*(px|pt|mm|cm|in|pc|em|rem)?\s*$/.test(v || '');
+  if (!abs(svg.getAttribute('width')) || !abs(svg.getAttribute('height'))) {
+    const vb = (svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
+    const ok = vb.length === 4 && vb[2] > 0 && vb[3] > 0;
+    svg.setAttribute('width', ok ? vb[2] : 300);
+    svg.setAttribute('height', ok ? vb[3] : 150);
+  }
+  return new Blob([new XMLSerializer().serializeToString(doc)], { type: 'image/svg+xml' });
+}
+
 async function loadBitmap(file) {
-  if (window.createImageBitmap) { try { return await createImageBitmap(file); } catch (e) { /* try the older way below */ } }
-  return new Promise((resolve, reject) => {
-    const u = URL.createObjectURL(file), im = new Image();
-    im.onload = () => { URL.revokeObjectURL(u); resolve(im); };
-    im.onerror = () => { URL.revokeObjectURL(u); reject(new Error('This image could not be read.')); };
-    im.src = u;
+  if (/\.svg$/i.test(file.name) || file.type === 'image/svg+xml') file = await sizedSvg(file);
+  else if (window.createImageBitmap) { try { return await createImageBitmap(file); } catch (e) { /* try the older way below */ } }
+  try {
+    return await new Promise((resolve, reject) => {
+      const u = URL.createObjectURL(file), im = new Image();
+      im.onload = () => { URL.revokeObjectURL(u); resolve(im); };
+      im.onerror = () => { URL.revokeObjectURL(u); reject(new Error('This image could not be read.')); };
+      im.src = u;
+    });
+  } catch (err) { // the browser cannot open it: look at the file content (iPhone photos are often HEIC files named .jpg)
+    const buf = await file.arrayBuffer();
+    const head = String.fromCharCode(...new Uint8Array(buf, 0, Math.min(12, buf.byteLength)));
+    if (/^....ftyp(hei|hev|mif1|msf1)/s.test(head)) return decodeHeic(buf);
+    if (/^(II\*\0|MM\0\*)/.test(head)) return decodeTiff(buf);
+    throw err;
+  }
+}
+
+/* ---- Writers for the formats that browsers cannot create themselves ---- */
+function encodeBmp({ data, width: w, height: h }) { // 24 bit, bottom row first
+  const row = (w * 3 + 3) & ~3, out = new Uint8Array(54 + row * h), dv = new DataView(out.buffer);
+  out[0] = 0x42; out[1] = 0x4D;
+  dv.setUint32(2, out.length, true); dv.setUint32(10, 54, true); dv.setUint32(14, 40, true);
+  dv.setInt32(18, w, true); dv.setInt32(22, h, true); dv.setUint16(26, 1, true); dv.setUint16(28, 24, true);
+  dv.setUint32(34, row * h, true); dv.setInt32(38, 2835, true); dv.setInt32(42, 2835, true);
+  for (let y = 0; y < h; y++) {
+    let o = 54 + (h - 1 - y) * row, i = y * w * 4;
+    for (let x = 0; x < w; x++, i += 4) { out[o++] = data[i + 2]; out[o++] = data[i + 1]; out[o++] = data[i]; }
+  }
+  return out;
+}
+
+function encodeTiff({ data, width: w, height: h }) { // RGB, or RGBA when the image has transparency
+  let n = 3;
+  for (let i = 3; i < data.length; i += 4) if (data[i] < 255) { n = 4; break; }
+  const tags = [[256, 4, 1, w], [257, 4, 1, h], [258, 3, n, 0], [259, 3, 1, 1], [262, 3, 1, 2], [273, 4, 1, 0], [277, 3, 1, n], [278, 4, 1, h],
+    [279, 4, 1, w * h * n], [282, 5, 1, 0], [283, 5, 1, 0], [284, 3, 1, 1], [296, 3, 1, 2]];
+  if (n === 4) tags.push([338, 3, 1, 2]);
+  const extra = 8 + 2 + tags.length * 12 + 4, pix = extra + 16; // extra: 8 bytes bits per sample, 8 bytes resolution
+  const out = new Uint8Array(pix + w * h * n), dv = new DataView(out.buffer);
+  dv.setUint16(0, 0x4949); dv.setUint16(2, 42, true); dv.setUint32(4, 8, true); dv.setUint16(8, tags.length, true);
+  tags.forEach(([id, type, count, val], k) => {
+    const o = 10 + k * 12;
+    if (id === 258) val = extra; else if (id === 273) val = pix; else if (type === 5) val = extra + 8;
+    dv.setUint16(o, id, true); dv.setUint16(o + 2, type, true); dv.setUint32(o + 4, count, true); dv.setUint32(o + 8, val, true);
+  });
+  for (let k = 0; k < 4; k++) dv.setUint16(extra + k * 2, 8, true);
+  dv.setUint32(extra + 8, 72, true); dv.setUint32(extra + 12, 1, true);
+  for (let i = 0, o = pix; i < data.length; i += 4) { out[o++] = data[i]; out[o++] = data[i + 1]; out[o++] = data[i + 2]; if (n === 4) out[o++] = data[i + 3]; }
+  return out;
+}
+
+function gifPalette(data, max) { // median cut on a 15 bit color count
+  const cnt = new Uint32Array(32768);
+  for (let i = 0; i < data.length; i += 4) if (data[i + 3] >= 128) cnt[(data[i] >> 3) << 10 | (data[i + 1] >> 3) << 5 | data[i + 2] >> 3]++;
+  const sums = new Float64Array(32768 * 3); // real average color, so flat colors stay exact
+  for (let i = 0; i < data.length; i += 4) if (data[i + 3] >= 128) { const k = ((data[i] >> 3) << 10 | (data[i + 1] >> 3) << 5 | data[i + 2] >> 3) * 3; sums[k] += data[i]; sums[k + 1] += data[i + 1]; sums[k + 2] += data[i + 2]; }
+  const ch = (c, a) => (c >> (10 - a * 5)) & 31;
+  const box = list => {
+    let n = 0, axis = 0, range = -1;
+    list.forEach(c => { n += cnt[c]; });
+    for (let a = 0; a < 3; a++) { let lo = 31, hi = 0; for (const c of list) { const v = ch(c, a); if (v < lo) lo = v; if (v > hi) hi = v; } if (hi - lo > range) { range = hi - lo; axis = a; } }
+    return { list, n, axis, score: list.length > 1 ? range * Math.sqrt(n) : -1 };
+  };
+  const all = [];
+  for (let c = 0; c < 32768; c++) if (cnt[c]) all.push(c);
+  if (!all.length) return [[0, 0, 0]];
+  const boxes = [box(all)];
+  while (boxes.length < max) {
+    let b = 0;
+    boxes.forEach((x, i) => { if (x.score > boxes[b].score) b = i; });
+    const { list, n, axis, score } = boxes[b];
+    if (score < 0) break;
+    list.sort((p, q) => ch(p, axis) - ch(q, axis));
+    let cut = 1, acc = cnt[list[0]];
+    while (cut < list.length - 1 && acc + cnt[list[cut]] <= n / 2) acc += cnt[list[cut++]];
+    boxes.splice(b, 1, box(list.slice(0, cut)), box(list.slice(cut)));
+  }
+  return boxes.map(b => [0, 1, 2].map(a => Math.round(b.list.reduce((s, c) => s + sums[c * 3 + a], 0) / b.n)));
+}
+
+function encodeGif({ data, width: w, height: h }) {
+  let clear = false;
+  for (let i = 3; i < data.length; i += 4) if (data[i] < 128) { clear = true; break; }
+  const pal = gifPalette(data, clear ? 255 : 256), T = 255; // index 255 = transparent
+  const near = new Int16Array(32768).fill(-1);
+  const find = (r, g, b) => {
+    const k = (r >> 3) << 10 | (g >> 3) << 5 | b >> 3;
+    if (near[k] >= 0) return near[k];
+    let best = 0, bd = Infinity;
+    for (let i = 0; i < pal.length; i++) { const p = pal[i], d = (p[0] - r) ** 2 * 2 + (p[1] - g) ** 2 * 4 + (p[2] - b) ** 2 * 3; if (d < bd) { bd = d; best = i; } }
+    return (near[k] = best);
+  };
+  // Colors, with error diffusion so photos do not show hard color steps
+  const idx = new Uint8Array(w * h);
+  let cur = new Float32Array((w + 2) * 3), nxt = new Float32Array((w + 2) * 3);
+  const cl = v => v < 0 ? 0 : v > 255 ? 255 : v;
+  for (let y = 0, p = 0; y < h; y++) {
+    for (let x = 0; x < w; x++, p++) {
+      const i = p * 4, e = (x + 1) * 3;
+      if (data[i + 3] < 128) { idx[p] = T; continue; }
+      const r = cl(data[i] + cur[e]), g = cl(data[i + 1] + cur[e + 1]), b = cl(data[i + 2] + cur[e + 2]);
+      const c = idx[p] = find(r, g, b), q = pal[c];
+      for (let a = 0; a < 3; a++) {
+        const d = ((a === 0 ? r : a === 1 ? g : b) - q[a]) / 16;
+        if (d > -0.2 && d < 0.2) continue; // practically exact: no noise in flat areas
+        cur[e + 3 + a] += d * 7; nxt[e - 3 + a] += d * 3; nxt[e + a] += d * 5; nxt[e + 3 + a] += d;
+      }
+    }
+    [cur, nxt] = [nxt, cur]; nxt.fill(0);
+  }
+  const head = [71, 73, 70, 56, 57, 97, w & 255, w >> 8, h & 255, h >> 8, 0xF7, 0, 0];
+  for (let i = 0; i < 256; i++) head.push(...(pal[i] || [0, 0, 0]));
+  if (clear) head.push(0x21, 0xF9, 4, 1, 0, 0, T, 0);
+  head.push(0x2C, 0, 0, 0, 0, w & 255, w >> 8, h & 255, h >> 8, 0, 8);
+  // LZW compression
+  const out = new Uint8Array(Math.ceil(w * h * 1.6) + 1024);
+  let o = 0, acc = 0, bits = 0, size = 9, next = 258;
+  const put = c => { acc |= c << bits; bits += size; while (bits >= 8) { out[o++] = acc & 255; acc >>>= 8; bits -= 8; } };
+  const dict = new Uint16Array(4096 * 256);
+  put(256);
+  let code = idx[0];
+  for (let i = 1; i < idx.length; i++) {
+    const k = code << 8 | idx[i];
+    if (dict[k]) { code = dict[k]; continue; }
+    put(code);
+    if (next < 4096) { if (next === 1 << size) size++; dict[k] = next++; }
+    else { put(256); dict.fill(0); size = 9; next = 258; }
+    code = idx[i];
+  }
+  put(code);
+  if (next === 1 << size && size < 12) size++;
+  put(257);
+  if (bits) out[o++] = acc & 255;
+  const parts = [new Uint8Array(head)];
+  for (let i = 0; i < o; i += 255) { const c = out.subarray(i, Math.min(i + 255, o)); parts.push(new Uint8Array([c.length]), c); }
+  parts.push(new Uint8Array([0, 0x3B]));
+  return new Blob(parts, { type: 'image/gif' });
+}
+
+async function encodeIco(cv) { // favicon sizes, each stored as PNG
+  const side = Math.max(cv.width, cv.height), sizes = [16, 32, 48, 256].filter(s => s <= side || s === 16);
+  const pngs = [];
+  for (const s of sizes) {
+    const c = document.createElement('canvas'), k = Math.min(1, s / side), w = Math.max(1, Math.round(cv.width * k)), h = Math.max(1, Math.round(cv.height * k));
+    c.width = c.height = s;
+    const x = c.getContext('2d');
+    x.imageSmoothingQuality = 'high';
+    x.drawImage(cv, (s - w) >> 1, (s - h) >> 1, w, h); // not square: centered on a transparent square
+    pngs.push(new Uint8Array(await (await new Promise(r => c.toBlob(r, 'image/png'))).arrayBuffer()));
+  }
+  const dv = new DataView(new ArrayBuffer(6 + sizes.length * 16));
+  dv.setUint16(2, 1, true); dv.setUint16(4, sizes.length, true);
+  let pos = dv.byteLength;
+  sizes.forEach((s, i) => {
+    const o = 6 + i * 16;
+    dv.setUint8(o, s & 255); dv.setUint8(o + 1, s & 255); // 256 is stored as 0
+    dv.setUint16(o + 4, 1, true); dv.setUint16(o + 6, 32, true); dv.setUint32(o + 8, pngs[i].length, true); dv.setUint32(o + 12, pos, true);
+    pos += pngs[i].length;
+  });
+  return { blob: new Blob([dv.buffer, ...pngs], { type: 'image/x-icon' }), dims: sizes.join(', ') + ' px' };
+}
+
+/* AVIF is slow to create, so it runs in a background worker and the page stays usable */
+let avifWorker = null, avifSeq = 0;
+const avifJobs = {};
+const AVIF_WORKER = `let mod;
+onmessage = async e => {
+  const { id, urls, px, w, h, q } = e.data;
+  try {
+    for (const u of mod ? [] : urls) {
+      try { mod = await (await import(u)).default({ locateFile: f => u.slice(0, u.lastIndexOf('/') + 1) + f }); break; } catch (x) {}
+    }
+    if (!mod) throw new Error('load');
+    const out = mod.encode(new Uint8Array(px), w, h, { quality: q, qualityAlpha: -1, denoiseLevel: 0, tileColsLog2: 0, tileRowsLog2: 0, speed: 8, subsample: q > 90 ? 3 : 1, chromaDeltaQ: false, sharpness: 0, tune: 0, enableSharpYUV: false, bitDepth: 8, lossless: false });
+    if (!out) throw new Error('encode');
+    postMessage({ id, out: new Uint8Array(out) });
+  } catch (x) { postMessage({ id, err: x.message === 'load' ? 'load' : 'encode' }); }
+};`;
+function encodeAvif(im, q) {
+  if (!avifWorker) {
+    avifWorker = new Worker(URL.createObjectURL(new Blob([AVIF_WORKER], { type: 'text/javascript' })));
+    avifWorker.onmessage = ({ data: d }) => {
+      const job = avifJobs[d.id];
+      delete avifJobs[d.id];
+      if (d.out) job.ok(d.out); else job.no(new Error(d.err === 'load' ? LIB_ERR : 'This image could not be saved as AVIF. Try a smaller max width.'));
+    };
+    avifWorker.onerror = e => {
+      e.preventDefault();
+      Object.keys(avifJobs).forEach(id => { avifJobs[id].no(new Error(LIB_ERR)); delete avifJobs[id]; });
+      avifWorker = null;
+    };
+  }
+  return new Promise((ok, no) => {
+    const id = ++avifSeq;
+    avifJobs[id] = { ok, no };
+    avifWorker.postMessage({ id, urls: libUrls('avif_enc.js'), px: im.data.buffer, w: im.width, h: im.height, q }, [im.data.buffer]);
   });
 }
 
 async function convertImage(file) {
+  const ext = $('i-fmt').value, fmt = IMG_FORMATS[ext];
   const maxW = +$('i-max').value, q = +$('i-q').value / 100;
   const bmp = await loadBitmap(file);
   let w = bmp.naturalWidth || bmp.width, h = bmp.naturalHeight || bmp.height;
-  if (maxW && w > maxW) { h = Math.round(h * maxW / w); w = maxW; } // only shrink, never enlarge
+  if (maxW && w > maxW) { h = Math.max(1, Math.round(h * maxW / w)); w = maxW; } // only shrink, never enlarge
   const cv = document.createElement('canvas');
   cv.width = w; cv.height = h;
   const ctx = cv.getContext('2d');
+  if (fmt.flat) { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h); }
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(bmp, 0, 0, w, h);
   if (bmp.close) bmp.close();
-  const blob = await new Promise(r => cv.toBlob(r, 'image/webp', q));
-  if (!blob || blob.type !== 'image/webp') throw new Error('This browser cannot create WebP files. Use a current Chrome, Edge or Firefox.');
-  return { blob, w, h };
+  const res = { ext, dims: `${w}&times;${h}` };
+  const pixels = () => ctx.getImageData(0, 0, w, h);
+  if (ext === 'ico') return { ...res, ...(await encodeIco(cv)) };
+  if (ext === 'gif') return { ...res, blob: encodeGif(pixels()) };
+  if (ext === 'bmp') return { ...res, blob: new Blob([encodeBmp(pixels())], { type: fmt.mime }) };
+  // the AVIF scale is different: about 68 looks like 80 in WebP or JPG, so the slider value is translated
+  if (ext === 'avif') return { ...res, blob: new Blob([await encodeAvif(pixels(), Math.round(q <= 0.8 ? q * 85 : 68 + (q - 0.8) * 160))], { type: fmt.mime }) };
+  if (ext === 'tiff') { // browsers cannot show TIFF, so the preview is a small PNG
+    const t = document.createElement('canvas'), k = Math.min(1, 120 / Math.min(w, h));
+    t.width = Math.max(1, Math.min(600, w * k)); t.height = Math.max(1, Math.min(600, h * k));
+    t.getContext('2d').drawImage(cv, 0, 0, w * k, h * k);
+    return { ...res, blob: new Blob([encodeTiff(pixels())], { type: fmt.mime }), thumb: t.toDataURL('image/png') };
+  }
+  const blob = await new Promise(r => cv.toBlob(r, fmt.mime, q));
+  if (!blob) throw new Error(`This image is too large for ${fmt.label}. Choose a smaller max width.`);
+  if (blob.type !== fmt.mime) throw new Error(`This browser cannot create ${fmt.label} files. Use a current Chrome, Edge or Firefox.`);
+  return { ...res, blob };
 }
 
 function renderImages() {
@@ -1326,10 +1622,10 @@ function renderImages() {
       ? (() => {
           const saved = Math.round((1 - it.blob.size / it.file.size) * 100);
           return `${fmtSize(it.file.size)} &rarr; <strong>${fmtSize(it.blob.size)}</strong> ` +
-            (saved > 0 ? `<span class="good">(${saved}% smaller)</span>` : `<span class="bad">(WebP is larger. Lower the quality.)</span>`) + ` &middot; ${it.w}&times;${it.h}`;
+            (saved > 0 ? `<span class="good">(${saved}% smaller)</span>` : `<span class="bad">(${IMG_FORMATS[it.ext].label} is larger.${IMG_FORMATS[it.ext].q ? ' Lower the quality.' : ''})</span>`) + ` &middot; ${it.dims}`;
         })()
       : it.status === 'error' ? `<span class="bad">${esc(it.err)}</span>` : 'Converting...';
-    return `<div class="irow"><div class="thumb">${it.url ? `<img src="${it.url}" alt="">` : '...'}</div>` +
+    return `<div class="irow"><div class="thumb">${it.url ? `<img src="${it.thumb || it.url}" alt="">` : '...'}</div>` +
       `<div><div class="iname">${esc(names[k])}</div><div class="imeta">${meta}</div></div>` +
       `<div class="iact">${it.status === 'done' ? `<a class="btn ghost small" href="${it.url}" download="${escAttr(names[k])}">Download</a>` : ''}` +
       `<button class="btn ghost small" data-rm="${it.id}">Remove</button></div></div>`;
@@ -1345,16 +1641,20 @@ function renderImages() {
 
 async function convertAll() {
   const my = ++imgRun;
+  const key = [$('i-fmt').value, $('i-q').value, $('i-max').value].join();
+  imgItems.forEach(it => { it.status = it.key === key ? 'done' : 'wait'; });
   for (const it of imgItems) {
     if (my !== imgRun) return;
+    if (it.key === key || !imgItems.includes(it)) continue; // already converted with these settings, or removed in the meantime
     it.status = 'working';
     renderImages();
     try {
       const r = await convertImage(it.file);
       if (my !== imgRun) return;
       if (it.url) URL.revokeObjectURL(it.url);
-      it.blob = r.blob; it.url = URL.createObjectURL(r.blob); it.w = r.w; it.h = r.h; it.status = 'done';
+      it.blob = r.blob; it.url = URL.createObjectURL(r.blob); it.ext = r.ext; it.dims = r.dims; it.thumb = r.thumb; it.key = key; it.status = 'done';
     } catch (e) {
+      if (my !== imgRun) return;
       it.status = 'error'; it.err = e.message || 'This image could not be read.';
     }
   }
@@ -1364,14 +1664,14 @@ async function convertAll() {
 function addImages(files) {
   const skipped = [];
   Array.from(files).forEach(f => {
-    if (/\.(jpe?g|png)$/i.test(f.name) || /^image\/(jpeg|png)$/.test(f.type)) imgItems.push({ id: ++imgSeq, file: f, status: 'wait' });
+    if (IMG_IN.test(f.name) || /^image\/(jpeg|png|webp|avif|gif|svg\+xml|hei[cf]|tiff|bmp|x-icon|vnd\.microsoft\.icon)$/.test(f.type)) imgItems.push({ id: ++imgSeq, file: f, status: 'wait' });
     else skipped.push(f.name);
   });
-  $('i-msg').innerHTML = skipped.length ? `<span class="bad">Skipped (only JPG and PNG are accepted): ${esc(skipped.join(', '))}</span>` : '';
+  $('i-msg').innerHTML = skipped.length ? `<span class="bad">Skipped (this file type is not supported): ${esc(skipped.join(', '))}</span>` : '';
   convertAll();
 }
 
-/* ZIP file (no compression: WebP is already compressed) */
+/* ZIP file (no compression: most image formats are already compressed) */
 const crcTable = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
 function crc32(u8) { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = crcTable[(c ^ u8[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
 function makeZip(files) {
@@ -1400,8 +1700,28 @@ function makeZip(files) {
 
 let imgTimer;
 const imgAgain = () => { clearTimeout(imgTimer); imgTimer = setTimeout(() => { if (imgItems.length) convertAll(); }, 300); };
-$('i-q').addEventListener('input', () => { $('i-qv').textContent = $('i-q').value; imgAgain(); });
+$('i-q').addEventListener('input', () => { $('i-qv').value = $('i-q').value; imgAgain(); });
+$('i-qv').addEventListener('input', () => { // follow the typed value as soon as it is valid (30 to 100)
+  const v = Math.round(+$('i-qv').value);
+  if (v < 30 || v > 100 || v === +$('i-q').value) return;
+  $('i-q').value = v; imgAgain();
+});
+$('i-qv').addEventListener('change', () => { // Enter or leaving the field: correct empty or out of range values
+  const t = $('i-qv').value, v = t === '' ? +$('i-q').value : Math.min(100, Math.max(30, Math.round(+t)));
+  $('i-qv').value = v;
+  if (v !== +$('i-q').value) { $('i-q').value = v; imgAgain(); }
+});
 $('i-max').addEventListener('change', imgAgain);
+function showFormat() { // hint for the chosen format, quality slider only where it has an effect
+  const f = IMG_FORMATS[$('i-fmt').value];
+  $('i-q').disabled = $('i-qv').disabled = !f.q;
+  $('i-ql').classList.toggle('off', !f.q);
+  $('i-hint').textContent = f.hint || '';
+  $('i-hint').classList.toggle('hide', !f.hint);
+}
+$('i-fmt').addEventListener('change', () => { showFormat(); imgAgain(); });
+showFormat(); // the browser can restore the last choice after a refresh
+$('i-qv').value = $('i-q').value;
 $('i-clean').addEventListener('change', renderImages);
 $('drop').onclick = () => $('i-file').click();
 $('drop').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('i-file').click(); } });
@@ -1423,7 +1743,7 @@ $('i-zip').onclick = async () => {
   for (let k = 0; k < imgItems.length; k++) if (imgItems[k].status === 'done') files.push({ name: names[k], data: new Uint8Array(await imgItems[k].blob.arrayBuffer()) });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(makeZip(files));
-  a.download = 'webp-images.zip';
+  a.download = $('i-fmt').value + '-images.zip';
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 };
